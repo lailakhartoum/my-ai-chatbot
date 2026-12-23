@@ -1,0 +1,176 @@
+import sqlite3
+
+def create_tables():
+    connection = sqlite3.connect("chatbot.db")
+
+    cursor = connection.cursor()
+
+    connection.execute("PRAGMA foreign_keys = ON")
+
+    cursor.execute("""
+            create table if not exists users (
+            id integer primary key autoincrement,
+            username text unique not null
+            )
+        """)
+
+    cursor.execute("""
+        create table if not exists messages(
+        id integer primary key autoincrement,
+        user_id integer,
+        role text not null,
+        content text not null,
+        FOREIGN key (user_id) references users(id) 
+        )
+    """)
+
+
+
+    cursor.execute("""
+    create table if not exists conversations(
+        id INTEGER Primary key autoincrement,
+        user_id integer not null,
+        title text not null,
+        foreign key (user_id) references users(id)
+    )
+    """)
+
+
+    cursor.execute("PRAGMA table_info(conversations)")
+    columns = [column[1] for column in cursor.fetchall()]
+
+    if "titel" in columns:
+        cursor.execute("""
+            CREATE TABLE conversations_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL DEFAULT 'New Chat',
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        """)
+
+        cursor.execute("""
+            INSERT INTO conversations_new (id, user_id, title)
+            SELECT id, user_id, COALESCE(NULLIF(title, ''), titel)
+            FROM conversations
+        """)
+
+        cursor.execute("DROP TABLE conversations")
+        cursor.execute("ALTER TABLE conversations_new RENAME TO conversations")
+
+    connection.commit()
+    connection.close()
+
+def get_or_create_user(username):
+
+    connection=sqlite3.connect("chatbot.db")
+    connection.execute("PRAGMA foreign_keys= ON")
+
+    cursor=connection.cursor()
+
+    cursor.execute(
+        "insert or ignore into users (username) values (?)",
+        (username,)
+    )
+
+    connection.commit()
+
+    cursor.execute(
+        "select id from users where username=?",
+        (username,)
+    )
+    user=cursor.fetchone()
+    connection.close()
+
+    return user[0]
+
+
+def save_message(convresation_id, role, content):
+    connection=sqlite3.connect("chatbot.db",timeout=30)
+    connection.execute("PRAGMA foreign_keys = ON")
+
+    cursor = connection.cursor()
+    
+    cursor.execute(
+        """
+        insert into messages (conversation_id, role, content)
+        values(?,?,?)
+        """,
+        (convresation_id,role,content)
+    )
+
+    if role == "user":
+        cursor.execute(
+            """
+            update conversations
+            set title=?
+            where id =?
+            And title='New Chat'
+            """,
+            (content[:30],convresation_id)
+        )
+
+    connection.commit()
+    connection.close()
+
+
+def get_conversation_messages(conversation_id):
+
+    connection=sqlite3.connect("chatbot.db")
+    cursor=connection.cursor()
+
+    cursor.execute("""
+        select role,content from messages
+        where conversation_id=?
+        order by id
+        """,
+        (conversation_id,))
+
+    rows = cursor.fetchall()
+    connection.close()
+    
+    messages=[]
+
+    for role,content in rows :
+        messages.append({
+          "role":role,
+          "content":content  
+        })
+    
+    return messages
+
+def get_user_conversations(user_id):
+
+    connection=sqlite3.connect("chatbot.db")
+    cursor=connection.cursor()
+
+    cursor.execute("""
+        select id , title 
+        from conversations
+        where user_id=?
+        order by id desc
+        """,(user_id,))
+
+    conversations=cursor.fetchall()
+    connection.close()
+
+    return conversations
+    
+
+
+
+def create_converstaions(user_id,title="New Chat"):
+    connection=sqlite3.connect("chatbot.db")
+    cursor=connection.cursor()
+
+    cursor.execute("""
+        insert into conversations (user_id,title)
+        values(?,?)
+    """,(user_id,title))
+
+    connection.commit()
+    convrsation_id = cursor.lastrowid
+
+    connection.close()
+
+    return convrsation_id
