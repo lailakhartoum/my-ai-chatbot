@@ -182,3 +182,17 @@
     border-right-color: var(--border);
   }
 }
+
+.conversation-item {
+  cursor: pointer;
+}
+
+.conversation-item.active {
+  background: rgba(114, 217, 255, .10);
+  border-color: rgba(114, 217, 255, .20);
+  color: #E5F5FF;
+}
+
+.conversation-item.active .conversation-icon {
+  color: #72D9FF;
+}

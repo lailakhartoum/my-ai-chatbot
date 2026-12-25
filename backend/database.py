@@ -15,12 +15,14 @@ def create_tables():
         """)
 
     cursor.execute("""
-        create table if not exists messages(
-        id integer primary key autoincrement,
-        user_id integer,
-        role text not null,
-        content text not null,
-        FOREIGN key (user_id) references users(id) 
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            conversation_id INTEGER,
+            FOREIGN KEY (user_id) REFERENCES users(id),
+            FOREIGN KEY (conversation_id) REFERENCES conversations(id)
         )
     """)
 
@@ -58,8 +60,50 @@ def create_tables():
         cursor.execute("DROP TABLE conversations")
         cursor.execute("ALTER TABLE conversations_new RENAME TO conversations")
 
+
+    cursor.execute("""
+        create table if not exists memories(
+        id integer primary key autoincrement,
+        user_id integer not null,
+        memory text not null,
+        created_at timestamp default current_timestamp,
+        foreign key (user_id) references users(id)
+        )
+        """)
+
     connection.commit()
     connection.close()
+
+
+#save memories
+def save_memory(user_id,memory):
+    connection=sqlite3.connect("chatbot.db")
+    cursor=connection.cursor()
+
+    cursor.execute("""
+        insert into memories(user_id,memory)
+        values(?,?)
+    """,(user_id,memory))
+
+    connection.commit()
+    connection.close()
+
+
+def get_user_memories(user_id):
+    connection=sqlite3.connect("chatbot.db")
+    cursor=connection.cursor()
+
+    cursor.execute("""
+        select memory 
+        from memories
+        where user_id=?
+    """,(user_id,))
+
+    rows = cursor.fetchall()
+    connection.close()
+
+    return[row[0] for row in rows]
+
 
 def get_or_create_user(username):
 
@@ -109,6 +153,8 @@ def save_message(convresation_id, role, content):
             """,
             (content[:30],convresation_id)
         )
+        print("update rows:", cursor.rowcount)
+
 
     connection.commit()
     connection.close()
@@ -174,3 +220,24 @@ def create_converstaions(user_id,title="New Chat"):
     connection.close()
 
     return convrsation_id
+
+
+def delete_conversation(conversation_id,user_id):
+    connection= sqlite3.connect("chatbot.db")
+    cursor=connection.cursor()
+    cursor.execute("""
+        delete from conversations
+        where id = ?
+        and id in(
+            select id from conversations
+            where id=? and user_id=?
+        )
+    """, (conversation_id,conversation_id,user_id))
+    
+    cursor.execute("""
+        delete from conversations
+        where id = ? and user_id= ?
+    """, (conversation_id,user_id))
+    
+    connection.commit()
+    connection.close
