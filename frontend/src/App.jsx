@@ -19,6 +19,10 @@ import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import rehypeHighlight from "rehype-highlight"
 import "highlight.js/styles/github-dark.css"
+import { getAnonymousSession } from "./lib/auth"
+
+
+
 function App() {
   const [input, setInput] = useState("")
   const [messages, setMessages] = useState([])
@@ -26,8 +30,35 @@ function App() {
   const [currentConversationId, setCurrentConversationId] = useState(null)
   const [loading, setLoading] = useState(false)
 
+  const [accessToken, setAccessToken] = useState(null)
+  const [authLoading, setAuthLoading] = useState(true)
+
+
   const hasMessages = messages.length > 0
   const messagesEndRef = useRef(null)
+
+
+  //ajouter tokens for every demand
+  async function apiFetch(path, options={}){
+    if(!accessToken){
+        throw new Error ("Authentification is not ready")
+    }
+
+      return fetch(`${API_URL}${path}`, {
+    ...options,
+    headers: {
+      ...options.headers,
+      Authorization: `Bearer ${accessToken}`
+    }
+  })
+  }
+
+
+  const API_URL = 
+    import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
+
+
+
 
   // Scroll to latest message
   useEffect(() => {
@@ -37,27 +68,54 @@ function App() {
   }, [messages])
 
   // Load conversations
-  useEffect(() => {
-    async function loadConversations() {
-      try {
-        const response = await fetch(
-          "http://127.0.0.1:8000/conversations"
-        )
+// Initialize visitor session and load conversations
+useEffect(() => {
+  let cancelled = false
 
-        if (!response.ok) {
-          throw new Error("Unable to load conversations")
+  async function initializeApp() {
+    try {
+      const session = await getAnonymousSession()
+      setAccessToken(session.access_token)
+
+      if (cancelled) return
+
+      setAccessToken(session.access_token)
+
+      const response = await fetch(
+        `${API_URL}/conversations`,
+        {
+          headers: {
+            Authorization: `Bearer ${session.access_token}`
+          }
         }
+      )
 
-        const data = await response.json()
+      if (!response.ok) {
+        throw new Error("Unable to load conversations")
+      }
+
+      const data = await response.json()
+
+      if (!cancelled) {
         setConversations(data.conversations || [])
+      }
 
-      } catch (error) {
-        console.error("Error loading conversations:", error)
+    } catch (error) {
+      console.error("Authentication error:", error)
+
+    } finally {
+      if (!cancelled) {
+        setAuthLoading(false)
       }
     }
+  }
 
-    loadConversations()
-  }, [])
+  initializeApp()
+
+  return () => {
+    cancelled = true
+  }
+}, [])
 
   // Send message
   async function handleSend() {
@@ -77,8 +135,7 @@ function App() {
     setLoading(true)
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/chat",
+        const response = await apiFetch("/chat",
         {
           method: "POST",
           headers: {
@@ -105,9 +162,7 @@ function App() {
         }
       ])
 
-      const conversationsResponse = await fetch(
-        "http://127.0.0.1:8000/conversations"
-      )
+     const conversationsResponse = await apiFetch("/conversations")
 
       const conversationsData = await conversationsResponse.json()
 
@@ -132,8 +187,7 @@ function App() {
   // Create new conversation
   async function handleNewChat() {
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/conversations",
+        const response = await apiFetch("/conversations",
         {
           method: "POST"
         }
@@ -167,9 +221,8 @@ function App() {
     if (loading) return
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/conversations/${id}/messages`
-
+        const response = await apiFetch(
+        `/conversations/${id}/messages`
       )
       if (!response.ok) {
         throw new Error("Unable to load conversation message")
@@ -192,8 +245,8 @@ function App() {
   // Delete conversation
   async function handleDeleteConversation(id) {
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/conversations/${id}`,
+          const response = await apiFetch(
+  `/conversations/${id}`,
         {
           method: "DELETE"
         }
@@ -1215,6 +1268,7 @@ function App() {
 
         <button
           onClick={handleNewChat}
+          disabled={authLoading || !accessToken}
           className="new-chat"
         >
           <Plus size={19} />
@@ -1522,7 +1576,13 @@ td: ({ children }) => (
 
             <button
               onClick={handleSend}
-              disabled={!input.trim() || !currentConversationId || loading}
+              disabled={
+                !input.trim() ||
+                !currentConversationId ||
+                loading ||
+                authLoading ||
+                !accessToken
+              }              
               className="send-button"
               title="Send message"
             >

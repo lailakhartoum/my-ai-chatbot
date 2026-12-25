@@ -127,7 +127,7 @@ def extract_memories(message):
 
     try:
         completion = client.chat.completions.create(
-            model="qwen/qwen3.8-27b",
+            model="openai/gpt-oss-20b",
             messages=[
                 {
                     "role": "system",
@@ -204,7 +204,7 @@ Do not repeat them unnecessarily.
     }
 
     completion = client.chat.completions.create(
-        model="qwen/qwen3.8-27b",
+        model="openai/gpt-oss-20b",
         messages=[system_message] + conversation_history,
         temperature=0.7,
         max_tokens=2048,
