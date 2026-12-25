@@ -160,6 +160,32 @@ def save_message(convresation_id, role, content):
     connection.close()
 
 
+def get_user_message(user_id):
+    connection = sqlite3.connect("chatbot.db")
+    connection.row_factory = sqlite3.Row
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            messages.id,
+            messages.role,
+            messages.content,
+            messages.conversation_id
+        FROM messages
+        INNER JOIN conversations
+            ON messages.conversation_id = conversations.id
+        WHERE conversations.user_id = ?
+        ORDER BY messages.id ASC
+    """, (user_id,))
+
+    messages = [dict(row) for row in cursor.fetchall()]
+
+    connection.close()
+
+    return messages
+
+
 def get_conversation_messages(conversation_id):
 
     connection=sqlite3.connect("chatbot.db")
