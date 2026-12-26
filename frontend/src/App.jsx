@@ -1,17 +1,10 @@
-
 import {
-  Plus,
-  MessageSquare,
-  Settings,
-  PanelLeftClose,
   Send,
-  Trash2,
   Sparkles,
   Bot,
   Command,
   ChevronDown,
-  Zap,
-  BrainCircuit
+  Zap
 } from "lucide-react"
 
 import { useState, useRef, useEffect } from "react"
@@ -21,107 +14,87 @@ import rehypeHighlight from "rehype-highlight"
 import "highlight.js/styles/github-dark.css"
 import { getAnonymousSession } from "./lib/auth"
 
-
-
 function App() {
   const [input, setInput] = useState("")
   const [messages, setMessages] = useState([])
-  const [conversations, setConversations] = useState([])
-  const [currentConversationId, setCurrentConversationId] = useState(null)
   const [loading, setLoading] = useState(false)
 
   const [accessToken, setAccessToken] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
 
-
   const hasMessages = messages.length > 0
   const messagesEndRef = useRef(null)
 
-
-  //ajouter tokens for every demand
-  async function apiFetch(path, options={}){
-    if(!accessToken){
-        throw new Error ("Authentification is not ready")
-    }
-
-      return fetch(`${API_URL}${path}`, {
-    ...options,
-    headers: {
-      ...options.headers,
-      Authorization: `Bearer ${accessToken}`
-    }
-  })
-  }
-
-
-  const API_URL = 
+  const API_URL =
     import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
 
+  // Send authenticated requests to the backend
+  async function apiFetch(path, options = {}) {
+    if (!accessToken) {
+      throw new Error("Authentication is not ready")
+    }
 
+    return fetch(`${API_URL}${path}`, {
+      ...options,
+      headers: {
+        ...options.headers,
+        Authorization: `Bearer ${accessToken}`
+      }
+    })
+  }
 
+  // Initialize anonymous visitor session
+  useEffect(() => {
+    let cancelled = false
 
-  // Scroll to latest message
+    async function initializeApp() {
+      try {
+        const session = await getAnonymousSession()
+
+        if (!cancelled) {
+          setAccessToken(session.access_token)
+        }
+      } catch (error) {
+        console.error("Authentication error:", error)
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false)
+        }
+      }
+    }
+
+    initializeApp()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Scroll to the latest message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth"
     })
-  }, [messages])
-
-  // Load conversations
-// Initialize visitor session and load conversations
-useEffect(() => {
-  let cancelled = false
-
-  async function initializeApp() {
-    try {
-      const session = await getAnonymousSession()
-      setAccessToken(session.access_token)
-
-      if (cancelled) return
-
-      setAccessToken(session.access_token)
-
-      const response = await fetch(
-        `${API_URL}/conversations`,
-        {
-          headers: {
-            Authorization: `Bearer ${session.access_token}`
-          }
-        }
-      )
-
-      if (!response.ok) {
-        throw new Error("Unable to load conversations")
-      }
-
-      const data = await response.json()
-
-      if (!cancelled) {
-        setConversations(data.conversations || [])
-      }
-
-    } catch (error) {
-      console.error("Authentication error:", error)
-
-    } finally {
-      if (!cancelled) {
-        setAuthLoading(false)
-      }
-    }
-  }
-
-  initializeApp()
-
-  return () => {
-    cancelled = true
-  }
-}, [])
+  }, [messages, loading])
 
   // Send message
   async function handleSend() {
-    if (!input.trim() || !currentConversationId || loading) return
-
     const userMessage = input.trim()
+
+    if (
+      !userMessage ||
+      loading ||
+      authLoading ||
+      !accessToken
+    ) {
+      return
+    }
+
+    // Keep only the current conversation in React state
+    const previousHistory = messages.map((message) => ({
+      role: message.role,
+      content: message.content
+    }))
 
     setMessages((prev) => [
       ...prev,
@@ -135,24 +108,22 @@ useEffect(() => {
     setLoading(true)
 
     try {
-        const response = await apiFetch("/chat",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            message: userMessage,
-            conversation_id: currentConversationId
-          })
-        }
-      )
+      const response = await apiFetch("/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          message: userMessage,
+          history: previousHistory
+        })
+      })
 
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.detail || "Chat request failed")
-      }
+    throw new Error(data.detail)
+}
 
       setMessages((prev) => [
         ...prev,
@@ -162,115 +133,21 @@ useEffect(() => {
         }
       ])
 
-     const conversationsResponse = await apiFetch("/conversations")
+    }catch (error) {
+    console.error("Chat error:", error)
 
-      const conversationsData = await conversationsResponse.json()
-
-      setConversations(conversationsData.conversations || [])
-
-    } catch (error) {
-      console.error("Chat error:", error)
-
-      setMessages((prev) => [
+    setMessages(prev => [
         ...prev,
         {
-          role: "assistant",
-          content: "Something went wrong. Please try again."
+            role: "assistant",
+            content: error.message ||
+                "Both AI models are temporarily unavailable. Please try again in a few moments."
         }
-      ])
-
-    } finally {
+    ])
+}finally {
       setLoading(false)
     }
   }
-
-  // Create new conversation
-  async function handleNewChat() {
-    try {
-        const response = await apiFetch("/conversations",
-        {
-          method: "POST"
-        }
-      )
-
-      if (!response.ok) {
-        throw new Error("Unable to create conversation")
-      }
-
-      const data = await response.json()
-
-      setCurrentConversationId(data.conversation_id)
-      setMessages([])
-      setInput("")
-
-      setConversations((prev) => [
-        {
-          id: data.conversation_id,
-          title: data.title
-        },
-        ...prev
-      ])
-
-    } catch (error) {
-      console.error("Error creating conversation:", error)
-    }
-  }
-
-  //load an existing conversations
-  async function handleSelectConverstaion(id) {
-    if (loading) return
-
-    try {
-        const response = await apiFetch(
-        `/conversations/${id}/messages`
-      )
-      if (!response.ok) {
-        throw new Error("Unable to load conversation message")
-
-      }
-      const data = await response.json()
-      setCurrentConversationId(id)
-      setMessages(data.message || [])
-      setInput("")
-    } catch (error) {
-      console.log("Error loading conversation :", error)
-    }
-  }
-
-
-
-
-
-
-  // Delete conversation
-  async function handleDeleteConversation(id) {
-    try {
-          const response = await apiFetch(
-  `/conversations/${id}`,
-        {
-          method: "DELETE"
-        }
-      )
-
-      if (!response.ok) {
-        throw new Error("Failed to delete conversation")
-      }
-
-      setConversations((prev) =>
-        prev.filter((conversation) => conversation.id !== id)
-      )
-
-      if (currentConversationId === id) {
-        setCurrentConversationId(null)
-        setMessages([])
-      }
-
-    } catch (error) {
-      console.error("Error deleting conversation:", error)
-    }
-  }
-
-
   return (
     <div className="ai-app">
 
@@ -1247,105 +1124,7 @@ useEffect(() => {
 
       `}</style>
 
-      {/* SIDEBAR */}
-      <aside className="sidebar">
-
-        <div className="brand">
-          <div className="brand-logo">
-            <BrainCircuit size={23} />
-          </div>
-
-          <div className="brand-info">
-            <h1 className="brand-name">NEXORA AI</h1>
-            <p className="brand-subtitle">Intelligence space</p>
-          </div>
-
-          <PanelLeftClose
-            size={18}
-            className="sidebar-toggle"
-          />
-        </div>
-
-        <button
-          onClick={handleNewChat}
-          disabled={authLoading || !accessToken}
-          className="new-chat"
-        >
-          <Plus size={19} />
-          <span>New conversation</span>
-        </button>
-
-        <div className="history-heading">
-          <span>YOUR HISTORY</span>
-          <span className="history-count">
-            {conversations.length}
-          </span>
-        </div>
-
-        <div className="history-list custom-scrollbar">
-
-          {conversations.map((conversation) => (
-            <div
-              key={conversation.id}
-              onClick={() => handleSelectConverstaion(conversation.id)}
-              className={`conversation-item ${currentConversationId === conversation.id ? "active" : ""
-                }`}
-            >
-              <MessageSquare
-                size={17}
-                className="conversation-icon"
-              />
-
-              <span className="conversation-title">
-                {conversation.title}
-              </span>
-
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleDeleteConversation(conversation.id)
-
-                }
-                }
-                className="delete-btn"
-                title="Delete conversation"
-              >
-                <Trash2 size={15} />
-              </button>
-            </div>
-          ))}
-
-          {conversations.length === 0 && (
-            <p className="empty-history">
-              No conversations yet
-            </p>
-          )}
-
-        </div>
-
-        <div className="sidebar-footer">
-          <div className="profile">
-
-            <div className="profile-avatar">
-              AI
-            </div>
-
-            <div className="profile-info">
-              <p className="profile-name">AI Assistant</p>
-              <p className="profile-caption">Personal workspace</p>
-            </div>
-
-            <Settings
-              size={19}
-              className="profile-settings"
-            />
-
-          </div>
-        </div>
-
-      </aside>
-
-      {/* MAIN AREA */}
+            {/* MAIN AREA */}
       <main className="main-area">
 
         {/* TOP BAR */}
@@ -1371,6 +1150,7 @@ useEffect(() => {
               <div className="hero-orb-inner">
                 <Bot size={43} strokeWidth={1.3} />
               </div>
+
               <div className="orb-ring" />
             </div>
 
@@ -1413,6 +1193,7 @@ useEffect(() => {
                   <p className="suggestion-title">
                     Creative intelligence
                   </p>
+
                   <p className="suggestion-description">
                     Explore ideas and possibilities
                   </p>
@@ -1431,6 +1212,7 @@ useEffect(() => {
                   <p className="suggestion-title">
                     Advanced problem solving
                   </p>
+
                   <p className="suggestion-description">
                     Find solutions and new perspectives
                   </p>
@@ -1451,8 +1233,9 @@ useEffect(() => {
               {messages.map((message, index) => (
                 <div
                   key={index}
-                  className={`message-row ${message.role === "user" ? "user" : ""
-                    }`}
+                  className={`message-row ${
+                    message.role === "user" ? "user" : ""
+                  }`}
                 >
 
                   {message.role === "assistant" && (
@@ -1462,82 +1245,95 @@ useEffect(() => {
                   )}
 
                   <div
-                    className={`message-bubble ${message.role === "user"
-                      ? "user-message"
-                      : "assistant-message"
-                      }`}
+                    className={`message-bubble ${
+                      message.role === "user"
+                        ? "user-message"
+                        : "assistant-message"
+                    }`}
                   >
+
                     {message.role === "assistant" ? (
 
-<div className="markdown-content">
-  <ReactMarkdown
-    remarkPlugins={[remarkGfm]}
-    rehypePlugins={[rehypeHighlight]}
-    components={{
+                      <div className="markdown-content">
 
-table: ({ children }) => (
-  <div className="nexora-table-container">
-    <table className="nexora-table">
-      {children}
-    </table>
-  </div>
-),
-thead: ({ children }) => (
-  <thead>{children}</thead>
-),
-tbody: ({ children }) => (
-  <tbody>{children}</tbody>
-),
-tr: ({ children }) => (
-  <tr>{children}</tr>
-),
-th: ({ children }) => (
-  <th style={{
-    background: "#263445",
-    color: "#A5D6FF",
-    padding: "12px",
-    border: "1px solid white"
-  }}>
-    {children}
-  </th>
-),
+                        <ReactMarkdown
+                          remarkPlugins={[remarkGfm]}
+                          rehypePlugins={[rehypeHighlight]}
+                          components={{
 
-td: ({ children }) => (
-  <td style={{
-    padding: "12px",
-    border: "1px solid white",
-    color: "white"
-  }}>
-    {children}
-  </td>
-),
+                            table: ({ children }) => (
+                              <div className="nexora-table-container">
+                                <table className="nexora-table">
+                                  {children}
+                                </table>
+                              </div>
+                            ),
 
-      pre: ({ children }) => (
-        <pre className="code-block">
-          {children}
-        </pre>
-      ),
-      code: ({ className, children, ...props }) => (
-        <code className={className} {...props}>
-          {children}
-        </code>
-      ),
-    }}
-  >
-    {message.content}
-  </ReactMarkdown>
-</div>
+                            thead: ({ children }) => (
+                              <thead>{children}</thead>
+                            ),
+
+                            tbody: ({ children }) => (
+                              <tbody>{children}</tbody>
+                            ),
+
+                            tr: ({ children }) => (
+                              <tr>{children}</tr>
+                            ),
+
+                            th: ({ children }) => (
+                              <th style={{
+                                background: "#263445",
+                                color: "#A5D6FF",
+                                padding: "12px",
+                                border: "1px solid white"
+                              }}>
+                                {children}
+                              </th>
+                            ),
+
+                            td: ({ children }) => (
+                              <td style={{
+                                padding: "12px",
+                                border: "1px solid white",
+                                color: "white"
+                              }}>
+                                {children}
+                              </td>
+                            ),
+
+                            pre: ({ children }) => (
+                              <pre className="code-block">
+                                {children}
+                              </pre>
+                            ),
+
+                            code: ({ className, children, ...props }) => (
+                              <code className={className} {...props}>
+                                {children}
+                              </code>
+                            )
+
+                          }}
+                        >
+                          {message.content}
+                        </ReactMarkdown>
+
+                      </div>
 
                     ) : (
                       message.content
                     )}
+
                   </div>
 
                 </div>
               ))}
 
+              {/* TYPING INDICATOR */}
               {loading && (
                 <div className="message-row">
+
                   <div className="assistant-avatar">
                     <Sparkles size={17} />
                   </div>
@@ -1549,12 +1345,14 @@ td: ({ children }) => (
                       <span />
                     </div>
                   </div>
+
                 </div>
               )}
 
               <div ref={messagesEndRef} />
 
             </div>
+
           </section>
         )}
 
@@ -1568,21 +1366,27 @@ td: ({ children }) => (
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleSend()
+                if (e.key === "Enter") {
+                  handleSend()
+                }
               }}
-              placeholder="Ask anything. Think without limits..."
+              placeholder={
+                authLoading
+                  ? "Connecting to NEXORA AI..."
+                  : "Ask anything. Think without limits..."
+              }
               className="chat-input"
+              disabled={authLoading || !accessToken || loading}
             />
 
             <button
               onClick={handleSend}
               disabled={
                 !input.trim() ||
-                !currentConversationId ||
                 loading ||
                 authLoading ||
                 !accessToken
-              }              
+              }
               className="send-button"
               title="Send message"
             >

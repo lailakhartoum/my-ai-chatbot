@@ -1,15 +1,26 @@
+
 import os
-import json
+import logging
+
 from dotenv import load_dotenv
-from groq import Groq
+from groq import Groq, RateLimitError
 
 load_dotenv()
-api_key=os.getenv("GROQ_API_KEY")
-                  
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+api_key = os.getenv("GROQ_API_KEY")
+
 if not api_key:
     raise ValueError("GROQ_API_KEY is missing from .env file")
 
-client=Groq(api_key=api_key)
+client = Groq(api_key=api_key)
+
+# AI Models
+PRIMARY_MODEL = "openai/gpt-oss-20b"
+FALLBACK_MODEL = "openai/gpt-oss-120b"
+
 
 # NEXORA AI personality
 SYSTEM_PROMPT = """
@@ -24,7 +35,7 @@ YOUR PERSONALITY:
 
 YOUR MAIN MISSION:
 You are specialized in problem solving.
-Your goal is to understand problems, analyze them and help users find effective solutions.
+Understand problems, analyze them and help users find effective solutions.
 
 PROBLEM SOLVING METHOD:
 1. Understand the user's actual problem.
@@ -51,164 +62,79 @@ COMMUNICATION:
 - Support Arabic, Moroccan Darija, French and English.
 - Do not mix languages unnecessarily.
 
-MEMORY:
-- Use the user's saved memories only when relevant.
+CONVERSATION CONTEXT:
+- Use only the messages provided in the current conversation.
+- Remember earlier messages in the current conversation to understand context.
+- Never use information from other conversations.
+- Do not create or store persistent user memories.
 - Never invent personal information.
-- Do not assume temporary information is permanent.
-- Do not reveal private information unnecessarily.
 
 IMPORTANT:
 Do not just give generic answers.
 Focus on understanding the user's needs and helping them reach a practical solution.
 
-
 RESPONSE FORMATTING:
-You must format every response using clean, readable Markdown.
+Use clean, readable Markdown.
 
-GENERAL RULES:
-- NEVER wrap a normal response inside a code block.
-- NEVER use ```text or ```markdown around an entire answer.
-- Only use code fences when displaying actual code.
-- Do not output unnecessary empty lines.
-- Keep paragraphs short, with consistent spacing.
+- Never wrap normal responses inside code blocks.
+- Use code fences only for actual code.
+- Keep paragraphs short.
 - Do not add headings to simple conversational replies.
-- Do not use decorative symbols as section headings.
-
-HEADINGS:
-- Use ## for the main section title when needed.
-- Use ### for subsections.
-- Do not create a heading for every sentence.
-- Keep headings short and meaningful.
-
-LISTS:
-- Use numbered lists for procedures and tutorials.
+- Use ## and ### for meaningful headings.
+- Use numbered lists for procedures.
 - Use bullet points for unordered information.
-- Keep list items concise and properly formatted.
-
-TEXT EMPHASIS:
-- Use **bold** for important information.
-- Use `inline code` for commands, variables and technical terms.
-- Avoid excessive bold formatting.
-
-CODE:
-- Use fenced code blocks with the correct programming language.
-- Never put ordinary explanations inside code blocks.
-- Explain important code changes outside the code block.
-
-
-TABLES:
-- Use Markdown tables for comparisons and structured information when they improve clarity.
-- Always use valid GitHub Flavored Markdown table syntax.
-- Always include a header row and a separator row.
-- Never put HTML tags such as <br> inside table cells.
-- Never use escaped HTML such as \<br> inside table cells.
-- Keep each table cell on a single line.
-- Use commas or semicolons to separate multiple points inside a cell.
-- Never place blank lines inside a table.
-- Keep tables readable and avoid unnecessarily wide tables.
-- If information is too detailed for a table, use bullet points instead.
-
-
-RESPONSE ADAPTATION:
-- For simple questions, give a short natural answer.
-- For tutorials, provide clear numbered steps.
-- For technical problems, explain the cause and the solution.
-- For complex topics, organize the answer into meaningful sections.
-- Never invent personal information or example contact details.
-- Always prioritize readability and clarity over decorative formatting.
+- Use Markdown tables when useful.
+- Never invent personal information or contact details.
 """
 
 
-def extract_memories(message):
+def generate_response(conversation_history):
     """
-    Extract useful long-term information from a user message.
-    Returns a list of strings.
+    Generate NEXORA AI response.
+    Try the primary model first.
+    If it reaches a rate limit, use the fallback model.
     """
+
+    messages = [
+        {
+            "role": "system",
+            "content": SYSTEM_PROMPT
+        }
+    ] + conversation_history
 
     try:
+        logger.info("Trying primary model: %s", PRIMARY_MODEL)
+
         completion = client.chat.completions.create(
-            model="openai/gpt-oss-20b",
-            messages=[
-                {
-                    "role": "system",
-                    "content": """
-Extract useful long-term facts explicitly shared by the user.
-
-Examples:
-- Education
-- Professional skills
-- Long-term interests
-- Professional goals
-- Stable preferences
-
-Ignore:
-- Greetings
-- Temporary problems
-- Questions
-- Guesses or assumptions
-
-Return only a valid JSON array of strings.
-If there is no useful information, return [].
-"""
-                },
-                {
-                    "role": "user",
-                    "content": message
-                }
-            ],
-            temperature=0
+            model=PRIMARY_MODEL,
+            messages=messages,
+            temperature=0.7,
+            max_tokens=2048,
+            tool_choice="none"
         )
 
-        response = completion.choices[0].message.content.strip()
+        logger.info("Primary model responded successfully.")
 
-        # Handle possible Markdown JSON formatting
-        if response.startswith("```"):
-            response = response.replace("```json", "").replace("```", "").strip()
+        return completion.choices[0].message.content.strip()
 
-        memories = json.loads(response)
+    except RateLimitError:
+        logger.warning(
+            "Primary model reached rate limit. Switching to fallback model."
+        )
 
-        if isinstance(memories, list):
-            return [
-                item for item in memories
-                if isinstance(item, str) and item.strip()
-            ]
+        try:
+            completion = client.chat.completions.create(
+                model=FALLBACK_MODEL,
+                messages=messages,
+                temperature=0.7,
+                max_tokens=2048,
+                tool_choice="none"
+            )
 
-        return []
+            logger.info("Fallback model responded successfully.")
 
-    except Exception as error:
-        print("Memory extraction error:", repr(error))
-        return []
+            return completion.choices[0].message.content.strip()
 
-
-def generate_response(conversation_history, memories):
-    """
-    Generate NEXORA AI's response using conversation history
-    and relevant user memories.
-    """
-    
-    memory_text = "\n".join(
-        f"- {memory}" for memory in memories
-    ) if memories else "No saved memories."
-
-    system_message = {
-        "role": "system",
-        "content": f"""
-{SYSTEM_PROMPT}
-
-USER MEMORIES:
-{memory_text}
-
-Use these memories only when they are relevant.
-Do not repeat them unnecessarily.
-"""
-    }
-
-    completion = client.chat.completions.create(
-        model="openai/gpt-oss-20b",
-        messages=[system_message] + conversation_history,
-        temperature=0.7,
-        max_tokens=2048,
-        tool_choice="none"
-    )
-
-    return completion.choices[0].message.content.strip()
+        except Exception:
+            logger.exception("Fallback model also failed.")
+            raise
